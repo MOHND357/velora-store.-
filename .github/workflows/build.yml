@@ -52,6 +52,10 @@ jobs:
             sed -i 's|<application|<uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>\n    <application|' "$M"
           fi
 
+      - name: Fix Order import conflict
+        run: |
+          find . -name "*.dart" -type f -exec sed -i "s|import 'package:cloud_firestore/cloud_firestore.dart';|import 'package:cloud_firestore/cloud_firestore.dart' hide Order;|g" {} +
+
       - name: Build APK
         working-directory: ${{ matrix.app }}
         run: |
