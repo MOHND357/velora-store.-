@@ -23,12 +23,15 @@ jobs:
           java-version: '17'
       - uses: android-actions/setup-android@v3
         with:
-          packages: 'platforms;android-34 build-tools;34.0.0 platform-tools'
+          packages: 'platforms;android-35 build-tools;35.0.0 platform-tools'
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.24.5'
           channel: 'stable'
           cache: true
+
+      - name: Install NDK 27
+        run: sdkmanager "ndk;27.0.12077973"
 
       - name: Generate all project files
         run: python3 .github/scripts/generate.py
@@ -56,9 +59,35 @@ jobs:
         run: |
           find . -name "*.dart" -type f -exec sed -i "s|import 'package:cloud_firestore/cloud_firestore.dart';|import 'package:cloud_firestore/cloud_firestore.dart' hide Order;|g" {} +
 
-      - name: Build APK
+      - name: Patch build.gradle (NDK, SDK, desugaring)
         working-directory: ${{ matrix.app }}
         run: |
+          python3 << 'PYEOF'
+          import re, os
+          for path in ['android/app/build.gradle', 'android/app/build.gradle.kts']:
+              if not os.path.exists(path): continue
+              c = open(path).read()
+              # NDK version
+              c = re.sub(r'ndkVersion\s*=.*', 'ndkVersion = "27.0.12077973"', c)
+              # compileSdk and targetSdk
+              c = re.sub(r'compileSdk\s*=?\s*\d+', 'compileSdk = 35', c)
+              c = re.sub(r'targetSdk\s*=?\s*\d+', 'targetSdk = 35', c)
+              # desugaring
+              if 'coreLibraryDesugaringEnabled' not in c:
+                  c = re.sub(r'(compileOptions\s*\{)', r'\1\n        coreLibraryDesugaringEnabled true', c)
+              if 'desugar_jdk_libs' not in c:
+                  if 'dependencies {' in c:
+                      c = c.replace('dependencies {', "dependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4'", 1)
+                  else:
+                      c += "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4'\n}\n"
+              open(path, 'w').write(c)
+              print(f'✅ Patched {path}')
+          PYEOF
+
+      - name: Clean and Build APK
+        working-directory: ${{ matrix.app }}
+        run: |
+          flutter clean
           flutter pub get
           flutter build apk --release --no-tree-shake-icons
 
