@@ -44,22 +44,24 @@ jobs:
           cp -r "$TMP/android" ./android
           rm -rf "$TMP"
 
-      - name: Patch AndroidManifest
+      - name: Apply all patches
+        run: python3 .github/scripts/patch_all.py
+
+      - name: Patch AndroidManifest permissions
         working-directory: ${{ matrix.app }}
         run: |
           M=android/app/src/main/AndroidManifest.xml
-          if ! grep -q 'android.permission.INTERNET' "$M"; then
-            sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' "$M"
-          fi
-          if ! grep -q 'android.permission.READ_MEDIA_IMAGES' "$M"; then
-            sed -i 's|<application|<uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>\n    <application|' "$M"
-          fi
+          for p in INTERNET READ_MEDIA_IMAGES POST_NOTIFICATIONS; do
+            if ! grep -q "android.permission.$p" "$M"; then
+              sed -i "s|<application|<uses-permission android:name=\"android.permission.$p\"/>\n    <application|" "$M"
+            fi
+          done
 
       - name: Fix Order import conflict
         run: |
           find . -name "*.dart" -type f -exec sed -i "s|import 'package:cloud_firestore/cloud_firestore.dart';|import 'package:cloud_firestore/cloud_firestore.dart' hide Order;|g" {} +
 
-      - name: Patch build.gradle (NDK, SDK, minSdk)
+      - name: Patch build.gradle (NDK, SDK, minSdk, desugaring)
         working-directory: ${{ matrix.app }}
         run: |
           python3 << 'PYEOF'
@@ -67,17 +69,32 @@ jobs:
           for path in ['android/app/build.gradle', 'android/app/build.gradle.kts']:
               if not os.path.exists(path): continue
               c = open(path).read()
-              ndk_line = 'ndkVersion "27.0.12077973"' if path.endswith('.gradle') else 'ndkVersion = "27.0.12077973"'
-              c = re.sub(r'ndkVersion\s*=?\s*[^\n]+', ndk_line, c)
-              c = re.sub(r'compileSdkVersion\s+[^\n]+', 'compileSdkVersion 35', c)
-              c = re.sub(r'compileSdk\s*=\s*[^\n]+', 'compileSdk = 35', c)
-              c = re.sub(r'targetSdkVersion\s+[^\n]+', 'targetSdkVersion 35', c)
-              c = re.sub(r'targetSdk\s*=\s*[^\n]+', 'targetSdk = 35', c)
-              c = re.sub(r'minSdkVersion\s+[^\n]+', 'minSdkVersion 23', c)
-              c = re.sub(r'minSdk\s*=\s*[^\n]+', 'minSdk = 23', c)
+              if path.endswith('.kts'):
+                  c = re.sub(r'ndkVersion\s*=?\s*[^\n]+', 'ndkVersion = "27.0.12077973"', c)
+                  c = re.sub(r'compileSdk\s*=\s*[^\n]+', 'compileSdk = 35', c)
+                  c = re.sub(r'targetSdk\s*=\s*[^\n]+', 'targetSdk = 35', c)
+                  c = re.sub(r'minSdk\s*=\s*[^\n]+', 'minSdk = 23', c)
+                  if 'isCoreLibraryDesugaringEnabled' not in c:
+                      c = re.sub(r'(compileOptions\s*\{)', r'\1\n        isCoreLibraryDesugaringEnabled = true', c)
+                  if 'desugar_jdk_libs' not in c:
+                      c = re.sub(r'dependencies\s*\{', 'dependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")', c, count=1)
+              else:
+                  c = re.sub(r'ndkVersion\s*=?\s*[^\n]+', 'ndkVersion "27.0.12077973"', c)
+                  c = re.sub(r'compileSdkVersion\s+[^\n]+', 'compileSdkVersion 35', c)
+                  c = re.sub(r'targetSdkVersion\s+[^\n]+', 'targetSdkVersion 35', c)
+                  c = re.sub(r'minSdkVersion\s+[^\n]+', 'minSdkVersion 23', c)
+                  if 'coreLibraryDesugaringEnabled' not in c:
+                      c = re.sub(r'(compileOptions\s*\{)', r'\1\n        coreLibraryDesugaringEnabled true', c)
+                  if 'desugar_jdk_libs' not in c:
+                      c = re.sub(r'dependencies\s*\{', "dependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4'", c, count=1)
               open(path, 'w').write(c)
-              print(f'✅ Patched {path}')
           PYEOF
+
+      - name: Generate launcher icons
+        working-directory: ${{ matrix.app }}
+        run: |
+          flutter pub get
+          dart run flutter_launcher_icons
 
       - name: Clean and Build APK
         working-directory: ${{ matrix.app }}
